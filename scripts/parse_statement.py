@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Binova Rekening Koran & Cash Parser (Deterministic Python Engine v1.0.0)
-Open-source Indonesian bank & e-wallet statement parser (20+ banks/e-wallets).
+Binova Rekening Koran & Cash Parser (Deterministic Python Engine v1.1.0)
+Open-source Indonesian bank & e-wallet statement parser (24+ banks/e-wallets).
 Zero external dependencies required for CSV/TSV/TXT parsing, audit, and analytics.
 License: Apache-2.0 (Binova Institute / PT Inovasi Berdampak Besar)
 """
@@ -14,11 +14,10 @@ import datetime as dt
 import io
 import json
 import math
-import os
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 CATEGORIES = {
     "OP_IN": {"label": "Kas Masuk Operasional", "short": "Op. Masuk"},
@@ -37,7 +36,7 @@ CAT_RULES = [
 
 SUB_TAGS = {
     "prive": re.compile(r"(prive|tarik\s*pemilik|pribadi|owner\s*draw|netflix|spotify|travelloka|tiket\.com|hotel\s*liburan)", re.I),
-    "bankFee": re.compile(r"(biaya\s*adm|transfer\s*fee|bi-fast\s*fee|bunga\s*pinjaman|provisi|cicilan|angsuran|leasing)", re.I),
+    "bankFee": re.compile(r"(biaya\s*adm|transfer\s*fee|bi-fast\s*fee|bunga\s*pinjaman|provisi|cicilan|angsuran|leasing|pinjaman|kredit\s*inv)", re.I),
     "recurring": re.compile(r"(aws|google\s*workspace|google\s*cloud|meta\s*ads|canva|zoom|notion|slack|biznet|indihome|pln|bpjs|sewa|biaya\s*adm|saas|langganan)", re.I),
 }
 
@@ -49,13 +48,17 @@ MONTH_MAP = {
 
 
 def parse_number(val: Any) -> float:
+    if isinstance(val, bool):
+        return 0.0
     if isinstance(val, (int, float)):
         return float(val) if math.isfinite(val) else 0.0
     if not val:
         return 0.0
-    s = str(val).strip()
+    s = str(val).replace("\u00a0", " ").strip()
     if not s or s in ("-", "--"):
         return 0.0
+    # Strip Indonesian ", -" / ",-" exact-Rupiah suffix BEFORE trailing-minus sign check
+    s = re.sub(r",\s*-\s*$", "", s)
     neg = False
     if s.startswith("(") and s.endswith(")"):
         neg = True
@@ -63,7 +66,7 @@ def parse_number(val: Any) -> float:
     if s.startswith("-") or s.endswith("-"):
         neg = True
         s = s.strip("-")
-    s = re.sub(r"(?i)Rp\.?\s*|IDR\s*|DB|CR|\s", "", s)
+    s = re.sub(r"(?i)Rp\.?\s*|IDR\s*|\b(?:DB|DR|CR)\b|\s", "", s)
     last_comma = s.rfind(",")
     last_dot = s.rfind(".")
     if last_comma > -1 and last_dot > -1:
@@ -76,42 +79,50 @@ def parse_number(val: Any) -> float:
         s = s.replace(",", ".") if after in (1, 2) else s.replace(",", "")
     elif last_dot > -1:
         after = len(s) - last_dot - 1
-        if after == 3 and s.count(".") >= 1:
+        before = s[:last_dot]
+        # Treat dot as thousands separator only when integer part is not "0" (so "0.500" stays 0.5)
+        if after == 3 and s.count(".") >= 1 and before != "0":
             s = s.replace(".", "")
     try:
         n = float(s)
     except ValueError:
         return 0.0
-    if not math.isfinite(n):
+    if not math.isfinite(n) or n == 0.0:
         return 0.0
     return -abs(n) if neg else n
 
 
+def _safe_iso_date(year: int, month: int, day: int, fallback_year: int) -> str:
+    try:
+        return dt.date(year, month, day).isoformat()
+    except ValueError:
+        return f"{fallback_year:04d}-01-01"
+
+
 def normalize_date(val: Any, default_year: Optional[int] = None) -> str:
-    yr = str(default_year or dt.date.today().year)
+    yr = int(default_year or dt.date.today().year)
     if not val:
-        return f"{yr}-01-01"
+        return f"{yr:04d}-01-01"
     s = str(val).strip().replace(",", "")
     m = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
     if m:
-        return f"{m.group(1)}-{m.group(2).zfill(2)}-{m.group(3).zfill(2)}"
+        return _safe_iso_date(int(m.group(1)), int(m.group(2)), int(m.group(3)), yr)
     m = re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})", s)
     if m:
-        y = f"20{m.group(3)}" if len(m.group(3)) == 2 else m.group(3)
-        return f"{y}-{m.group(2).zfill(2)}-{m.group(1).zfill(2)}"
+        y = int(f"20{m.group(3)}") if len(m.group(3)) == 2 else int(m.group(3))
+        return _safe_iso_date(y, int(m.group(2)), int(m.group(1)), yr)
     m = re.match(r"^(\d{1,2})/(\d{1,2})$", s)
     if m:
-        return f"{yr}-{m.group(2).zfill(2)}-{m.group(1).zfill(2)}"
-    m = re.match(r"^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})", s)
+        return _safe_iso_date(yr, int(m.group(2)), int(m.group(1)), yr)
+    m = re.match(r"^(\d{1,2})[\s-]+([A-Za-z]+)[\s-]+(\d{4})", s)
     if m:
-        mon = MONTH_MAP.get(m.group(2).lower()[:3], "01")
-        return f"{m.group(3)}-{mon}-{m.group(1).zfill(2)}"
-    return f"{yr}-01-01"
+        mon = int(MONTH_MAP.get(m.group(2).lower()[:3], "01"))
+        return _safe_iso_date(int(m.group(3)), mon, int(m.group(1)), yr)
+    return f"{yr:04d}-01-01"
 
 
-def detect_bank_from_text(txt: str) -> str:
-    u = (txt or "").upper()
-    # Priority 1: 8 calibrated Rp0 PDF signatures
+def _match_bank_signature(upper_text: str) -> Optional[str]:
+    u = upper_text
     if "POCKET TRANSACTIONS HISTORY" in u or "PT BANK JAGO" in u or "WWW.JAGO.COM" in u:
         return "Bank Jago"
     if "PT BANK NEGARA INDONESIA" in u or ("LAPORAN MUTASI REKENING" in u and ("TAPLUS" in u or "BNI" in u)):
@@ -128,7 +139,6 @@ def detect_bank_from_text(txt: str) -> str:
         return "SeaBank"
     if "TRANSFER UANG DI FLIP" in u or ("RIWAYAT TRANSAKSI" in u and "METODE PEMBAYARAN" in u and "ID TRANSAKSI" in u):
         return "Flip"
-    # Priority 1.5: Official signatures for 20+ Indonesian banks & e-wallets
     checks = [
         (("PT BANK RAKYAT INDONESIA", "BRI.CO.ID", "BRIMO", "QLOLA"), "BRI"),
         (("PT BANK SYARIAH INDONESIA", "BANKBSI.CO.ID", "BYOND BY BSI", "BSI MOBILE"), "BSI"),
@@ -157,29 +167,45 @@ def detect_bank_from_text(txt: str) -> str:
     for keywords, name in checks:
         if any(k in u for k in keywords):
             return name
-    # Priority 2: General keywords
+    # Word-boundary fallback prevents substring false positives like PABRIK->BRI, NOVO->OVO, DANA PROYEK->DANA
     fallback = [
-        (("MYBCA", "KLIKBCA", "BCA", "CENTRAL ASIA"), "BCA"),
-        (("KOPRA", "MANDIRI"), "Mandiri Kopra"),
-        (("BNI", "BNIDIRECT", "WONDR"), "BNI"),
-        (("BRI",), "BRI"),
-        (("SYARIAH INDONESIA", "BSI"), "BSI"),
-        (("BSN",), "BSN"),
-        (("BTN",), "BTN"),
-        (("CIMB",), "CIMB Niaga"),
-        (("PERMATA",), "PermataBank"),
-        (("OCBC",), "OCBC"),
-        (("DANAMON",), "Danamon"),
-        (("JAGO",), "Bank Jago"),
-        (("GOPAY", "GOBIZ"), "GoPay"),
-        (("SHOPEE",), "ShopeePay"),
-        (("DANA",), "DANA"),
-        (("OVO",), "OVO"),
+        (r"\b(MYBCA|KLIKBCA|BCA|CENTRAL ASIA)\b", "BCA"),
+        (r"\b(KOPRA|MANDIRI)\b", "Mandiri Kopra"),
+        (r"\b(BNI|BNIDIRECT|WONDR)\b", "BNI"),
+        (r"\bBRI\b", "BRI"),
+        (r"\b(SYARIAH INDONESIA|BSI)\b", "BSI"),
+        (r"\bBSN\b", "BSN"),
+        (r"\bBTN\b", "BTN"),
+        (r"\bCIMB\b", "CIMB Niaga"),
+        (r"\bPERMATA\b", "PermataBank"),
+        (r"\bOCBC\b", "OCBC"),
+        (r"\bDANAMON\b", "Danamon"),
+        (r"\bJAGO\b", "Bank Jago"),
+        (r"\b(GOPAY|GOBIZ)\b", "GoPay"),
+        (r"\bSHOPEEPAY\b", "ShopeePay"),
+        (r"\b(DANA\s+BISNIS|DANA\s+INDONESIA|E-WALLET\s+DANA)\b", "DANA"),
+        (r"\bOVO\b", "OVO"),
     ]
-    for keywords, name in fallback:
-        if any(k in u for k in keywords):
+    for pattern, name in fallback:
+        if re.search(pattern, u):
             return name
-    return "Bank / E-Wallet Umum"
+    return None
+
+
+def detect_bank_from_text(txt: str, header_text: Optional[str] = None, source_name: str = "") -> str:
+    # Prioritize statement header block and filename BEFORE scanning transaction rows
+    if header_text:
+        hit = _match_bank_signature(header_text.upper())
+        if hit:
+            return hit
+    if source_name:
+        # Normalize underscores/hyphens so filenames like mutasi_bca.csv match word boundaries
+        norm_name = re.sub(r"[_\-.]+", " ", source_name).upper()
+        hit = _match_bank_signature(norm_name)
+        if hit:
+            return hit
+    hit = _match_bank_signature((txt or "").upper())
+    return hit or "Bank / E-Wallet Umum"
 
 
 def auto_map_headers(headers: List[str]) -> Dict[str, int]:
@@ -203,21 +229,53 @@ def auto_map_headers(headers: List[str]) -> Dict[str, int]:
     }
 
 
-def parse_delimited_text(text: str, source_name: str = "statement.csv") -> Dict[str, Any]:
-    lines = [ln for ln in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if ln.strip()]
-    if not lines:
-        return {"txs": [], "meta": {"bank": "CSV", "source": source_name}}
-    bank = detect_bank_from_text(text[:2000] + " " + source_name)
-    sample = "\n".join(lines[:15])
-    c_tab = sample.count("\t")
-    c_semi = sample.count(";")
-    c_comma = sample.count(",")
-    delim = "\t" if (c_tab >= c_comma and c_tab >= c_semi and c_tab > 0) else (";" if c_semi > c_comma else ",")
+def _detect_delimiter(sample: str) -> str:
+    counts = {
+        "\t": sample.count("\t"),
+        ";": sample.count(";"),
+        "|": sample.count("|"),
+        ",": sample.count(","),
+    }
+    best = max(counts, key=lambda d: counts[d])
+    return best if counts[best] > 0 else ","
 
-    reader = csv.reader(io.StringIO("\n".join(lines)), delimiter=delim)
-    rows = [[cell.strip() for cell in row] for row in reader if row]
+
+def _should_reverse_order(txs: List[Dict[str, Any]]) -> bool:
+    if len(txs) < 2:
+        return False
+    if txs[0]["date"] > txs[-1]["date"]:
+        return True
+    if txs[0]["date"] < txs[-1]["date"]:
+        return False
+    # Same-day statement: infer direction from running balances if available
+    with_bal = [t for t in txs if t.get("balance") is not None]
+    if len(with_bal) >= 2:
+        fwd_ok = 0
+        rev_ok = 0
+        for a, b in zip(with_bal, with_bal[1:]):
+            if abs((a["balance"] + b["credit"] - b["debit"]) - b["balance"]) <= 1.0:
+                fwd_ok += 1
+            if abs((b["balance"] + a["credit"] - a["debit"]) - a["balance"]) <= 1.0:
+                rev_ok += 1
+        if rev_ok > fwd_ok:
+            return True
+    return False
+
+
+def parse_delimited_text(text: str, source_name: str = "statement.csv") -> Dict[str, Any]:
+    clean_text = text.replace("\r\n", "\n").replace("\r", "\n")
+    non_empty = [ln for ln in clean_text.split("\n") if ln.strip()]
+    if not non_empty:
+        return {"txs": [], "meta": {"bank": "CSV", "source": source_name}}
+
+    sample = "\n".join(non_empty[:15])
+    delim = _detect_delimiter(sample)
+
+    # Parse full text directly so multiline quoted CSV fields stay intact
+    reader = csv.reader(io.StringIO(clean_text), delimiter=delim)
+    rows = [[cell.strip() for cell in row] for row in reader if any(c.strip() for c in row)]
     if not rows:
-        return {"txs": [], "meta": {"bank": bank, "source": source_name}}
+        return {"txs": [], "meta": {"bank": "CSV", "source": source_name}}
 
     header_idx = -1
     for i in range(min(len(rows), 20)):
@@ -227,6 +285,10 @@ def parse_delimited_text(text: str, source_name: str = "statement.csv") -> Dict[
         ):
             header_idx = i
             break
+
+    # Extract header block above table to avoid transaction descriptions hijacking bank detection
+    pre_header_text = "\n".join(" ".join(r) for r in rows[: max(0, header_idx)])
+    bank = detect_bank_from_text(clean_text[:2000], header_text=pre_header_text, source_name=source_name)
 
     headers = rows[header_idx] if header_idx >= 0 else [f"Kolom {i+1}" for i in range(len(rows[0]))]
     data_rows = rows[header_idx + 1 :] if header_idx >= 0 else rows
@@ -240,7 +302,8 @@ def parse_delimited_text(text: str, source_name: str = "statement.csv") -> Dict[
         if len(row) < 2:
             continue
         raw_date = row[col_map["date"]] if col_map["date"] < len(row) else ""
-        if not raw_date or re.search(r"saldo\s*(awal|akhir)|total\s*(mutasi|debit|kredit)|jumlah\s*transaksi", " ".join(row), re.I):
+        # Skip summary/footer rows only when date column itself is non-date summary text
+        if not raw_date or re.search(r"^(saldo\s*(awal|akhir)|total\s*(mutasi|debit|kredit)|jumlah\s*transaksi)", raw_date.strip(), re.I):
             continue
         desc = (
             row[col_map["desc"]]
@@ -256,11 +319,19 @@ def parse_delimited_text(text: str, source_name: str = "statement.csv") -> Dict[
             raw_amt = row[col_map["amount"]]
             raw_type = row[col_map["type"]] if (0 <= col_map["type"] < len(row)) else ""
             val = parse_number(raw_amt)
-            is_db = bool(re.search(r"\b(db|d|debit|debet|keluar|out|bayar|kirim|tarik)\b", raw_type, re.I)) or bool(
-                re.search(r"db|debit|debet", raw_amt, re.I)
-            ) or val < 0
-            is_cr = bool(re.search(r"\b(cr|c|kredit|credit|masuk|in|terima|top\s*up|refund)\b", raw_type, re.I))
-            if is_db and not is_cr:
+            type_is_cr = bool(re.search(r"\b(cr|c|k|kredit|credit|masuk|in|terima|top\s*up|refund)\b", raw_type, re.I))
+            type_is_db = bool(re.search(r"\b(db|dr|d|debit|debet|keluar|out|bayar|kirim|tarik)\b", raw_type, re.I))
+            amt_is_db = bool(re.search(r"\b(db|dr|debit|debet)\b", raw_amt, re.I))
+            amt_is_cr = bool(re.search(r"\b(cr|kredit|credit)\b", raw_amt, re.I))
+            if type_is_cr and not type_is_db:
+                credit = abs(val)
+            elif type_is_db and not type_is_cr:
+                debit = abs(val)
+            elif amt_is_db and not amt_is_cr:
+                debit = abs(val)
+            elif amt_is_cr and not amt_is_db:
+                credit = abs(val)
+            elif val < 0:
                 debit = abs(val)
             else:
                 credit = abs(val)
@@ -277,7 +348,7 @@ def parse_delimited_text(text: str, source_name: str = "statement.csv") -> Dict[
             "source": source_name,
         })
 
-    if len(txs) >= 2 and txs[0]["date"] > txs[-1]["date"]:
+    if _should_reverse_order(txs):
         txs.reverse()
 
     return {"txs": txs, "meta": {"bank": bank, "source": source_name}}
@@ -285,10 +356,14 @@ def parse_delimited_text(text: str, source_name: str = "statement.csv") -> Dict[
 
 def classify_tx(tx: Dict[str, Any]) -> str:
     desc = tx.get("desc", "")
+    # Pure credit inflows should not be classified as OP_OUT_COGS / OP_OUT_FIXED
+    is_inflow = tx["credit"] > 0 and tx["debit"] == 0
     for cat, rx in CAT_RULES:
+        if is_inflow and cat in ("OP_OUT_COGS", "OP_OUT_FIXED"):
+            continue
         if rx.search(desc):
             return cat
-    return "OP_IN" if (tx["credit"] > 0 and tx["debit"] == 0) else "OP_OUT_COGS"
+    return "OP_IN" if is_inflow else "OP_OUT_COGS"
 
 
 def audit_file_balance(txs: List[Dict[str, Any]], meta: Dict[str, Any]) -> Dict[str, Any]:
@@ -319,11 +394,20 @@ def audit_file_balance(txs: List[Dict[str, Any]], meta: Dict[str, Any]) -> Dict[
         "hasCashBal": has_cash_bal,
         "opening": round(opening, 2) if opening is not None else 0.0,
         "closing": round(closing, 2),
+        "minDate": txs[0]["date"] if txs else "",
+        "maxDate": txs[-1]["date"] if txs else "",
         "mismatches": mismatches,
         "crDiff": round(cr_diff, 2),
         "dbDiff": round(db_diff, 2),
         "isPerfect": mismatches == 0 and cr_diff < 1.0 and db_diff < 1.0,
     }
+
+
+def _safe_fromisoformat(date_str: str) -> dt.date:
+    try:
+        return dt.date.fromisoformat(date_str)
+    except ValueError:
+        return dt.date(dt.date.today().year, 1, 1)
 
 
 def process_datasets(parsed_list: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -337,16 +421,21 @@ def process_datasets(parsed_list: List[Dict[str, Any]]) -> Dict[str, Any]:
         file_audits.append(audit_file_balance(txs, meta))
         all_txs.extend(txs)
 
+    # Deduplicate overlapping exports of the SAME bank using full normalized description
     seen: Dict[str, str] = {}
     deduped: List[Dict[str, Any]] = []
     dup_count = 0
+    file_kept_counts: Dict[str, int] = {}
     for idx, t in enumerate(all_txs):
         src = t.get("source", "file")
-        key = f"{t['date']}|{round(t['debit']*100)}|{round(t['credit']*100)}|{t.get('desc','')[:35].upper()}"
+        bank = t.get("bank", "Bank")
+        full_desc = re.sub(r"\s+", " ", t.get("desc", "")).strip().upper()
+        key = f"{bank}|{t['date']}|{round(t['debit']*100)}|{round(t['credit']*100)}|{full_desc}"
         if key in seen and seen[key] != src:
             dup_count += 1
             continue
         seen.setdefault(key, src)
+        file_kept_counts[src] = file_kept_counts.get(src, 0) + 1
         cat = t.get("cat") if t.get("cat") in CATEGORIES else classify_tx(t)
         entry = dict(t)
         entry["id"] = idx + 1
@@ -356,21 +445,32 @@ def process_datasets(parsed_list: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     deduped.sort(key=lambda x: (x["date"], x["id"]))
 
-    # Indexed O(N) internal transfer matching within +/- 1 day
-    dates_obj = [dt.date.fromisoformat(t["date"]) for t in deduped]
+    # Cross-bank internal transfer netting within +/- 1 day (requires DIFFERENT banks/sources to prevent same-account revenue/COGS wipeout)
+    dates_obj = [_safe_fromisoformat(t["date"]) for t in deduped]
     credits_by_amt: Dict[float, List[int]] = {}
     for j, b in enumerate(deduped):
         if b["cat"] != "INTERNAL" and b["credit"] > 0:
             credits_by_amt.setdefault(b["credit"], []).append(j)
+    transfer_hint = re.compile(r"(transfer|trf|pindah|overbook|top\s*up|switching|antar\s*rek|dari\s+bca|dari\s+mandiri|dari\s+bni|dari\s+bri|ke\s+bank|ke\s+jago)", re.I)
     for i, a in enumerate(deduped):
         if a["cat"] == "INTERNAL" or a["debit"] <= 0:
             continue
-        for j in credits_by_amt.get(a["debit"], ()):
+        candidates = credits_by_amt.get(a["debit"], ())
+        if not candidates:
+            continue
+        for j in candidates:
             if i == j or deduped[j]["cat"] == "INTERNAL":
+                continue
+            b = deduped[j]
+            # Must be across different banks (or explicit transfer keyword on both sides)
+            same_bank = a["bank"] == b["bank"] and a["source"] == b["source"]
+            if same_bank:
+                continue
+            if not (transfer_hint.search(a.get("desc", "")) or transfer_hint.search(b.get("desc", ""))):
                 continue
             if abs((dates_obj[i] - dates_obj[j]).days) <= 1:
                 a["cat"] = "INTERNAL"
-                deduped[j]["cat"] = "INTERNAL"
+                b["cat"] = "INTERNAL"
                 break
 
     # Cross-wallet pass-through detection (GoPay/Flip funded by bank)
@@ -395,9 +495,25 @@ def process_datasets(parsed_list: List[Dict[str, Any]]) -> Dict[str, Any]:
                 pass_through += 1
                 break
 
-    cash_audits = [fa for fa in file_audits if fa["hasCashBal"]]
-    opening = round(sum(fa["opening"] for fa in cash_audits), 2)
-    closing = round(sum(fa["closing"] for fa in cash_audits), 2)
+    # Prevent double-counting opening/closing balance when overlapping exports of the same bank are uploaded
+    active_cash_audits = [
+        fa for fa in file_audits
+        if fa["hasCashBal"] and file_kept_counts.get(fa["source"], 0) > 0
+    ]
+    # Group by bank: take earliest opening and latest closing per bank
+    by_bank: Dict[str, List[Dict[str, Any]]] = {}
+    for fa in active_cash_audits:
+        by_bank.setdefault(fa["bank"], []).append(fa)
+    opening = 0.0
+    closing = 0.0
+    for fas in by_bank.values():
+        fas_sorted_open = sorted(fas, key=lambda x: x["minDate"])
+        fas_sorted_close = sorted(fas, key=lambda x: x["maxDate"])
+        opening += fas_sorted_open[0]["opening"]
+        closing += fas_sorted_close[-1]["closing"]
+    opening = round(opening, 2)
+    closing = round(closing, 2)
+
     mismatches = sum(fa["mismatches"] for fa in file_audits)
     bank_label = (
         file_audits[0]["bank"]
@@ -486,13 +602,21 @@ def compute_analytics(state: Dict[str, Any]) -> Dict[str, Any]:
     avg_op_net = op_net / n_months
     avg_debt = bank_fee_sum / n_months
     closing = state["audit"]["closing"]
-    runway = (closing / abs(avg_op_net)) if (avg_op_net < 0 and closing > 0) else (0.0 if avg_op_net < 0 else None)
+    if not txs:
+        runway_out: Any = "no_data"
+    elif closing < 0:
+        runway_out = 0.0
+    elif avg_op_net < 0:
+        runway_out = round(closing / abs(avg_op_net), 1) if closing > 0 else 0.0
+    else:
+        runway_out = "surplus"
 
     top_in = sorted(in_map.items(), key=lambda kv: kv[1], reverse=True)[:5]
     top_out = sorted(out_map.items(), key=lambda kv: kv[1], reverse=True)[:5]
     top2_share = (sum(v for _, v in top_in[:2]) / op_in * 100.0) if op_in > 0 else 0.0
     week4_pct = (week4_out / total_op_out * 100.0) if total_op_out > 0 else 0.0
-    recurring_items = [r for r in recur_map.values() if len(r["months"]) >= min(2, n_months)]
+    # Require >= 2 distinct months to qualify as recurring burn (prevents 1-month annual rent false positive)
+    recurring_items = [r for r in recur_map.values() if len(r["months"]) >= 2] if n_months >= 2 else []
     recurring_total = sum(r["total"] for r in recurring_items)
 
     radar = [
@@ -500,7 +624,7 @@ def compute_analytics(state: Dict[str, Any]) -> Dict[str, Any]:
         {"key": "owner_prive", "level": "high" if prive_sum > 0 else "ok", "amount_rp": round(prive_sum, 2)},
         {"key": "week4_crunch", "level": "med" if week4_pct >= 42 else "ok", "value_pct": round(week4_pct, 1)},
         {"key": "debt_and_bank_fee", "level": "med" if bank_fee_sum > (op_in * 0.05) else "ok", "amount_rp": round(bank_fee_sum, 2), "avg_month_rp": round(avg_debt, 2)},
-        {"key": "recurring_burn", "level": "med" if recurring_total > (op_fixed * 0.25) else "ok", "amount_rp": round(recurring_total, 2), "count": len(recurring_items)},
+        {"key": "recurring_burn", "level": "med" if (n_months >= 2 and recurring_total > (op_fixed * 0.25)) else "ok", "amount_rp": round(recurring_total, 2), "count": len(recurring_items)},
     ]
 
     gm_pct = max(5, min(95, round(((avg_op_in - avg_op_cogs) / avg_op_in) * 100))) if avg_op_in > 0 else 30
@@ -519,7 +643,7 @@ def compute_analytics(state: Dict[str, Any]) -> Dict[str, Any]:
         "avgOpNet": round(avg_op_net, 2),
         "avgDebt": round(avg_debt, 2),
         "closing": round(closing, 2),
-        "runwayMonths": round(runway, 1) if runway is not None else "surplus",
+        "runwayMonths": runway_out,
         "topIn": [[k, round(v, 2)] for k, v in top_in],
         "topOut": [[k, round(v, 2)] for k, v in top_out],
         "radar": radar,
@@ -539,7 +663,8 @@ def compute_analytics(state: Dict[str, Any]) -> Dict[str, Any]:
 
 def csv_safe_cell(val: Any) -> str:
     s = str("" if val is None else val).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
-    if re.match(r"^[=+\-@\t\r]", s):
+    s_check = s.lstrip(" \t\ufeff\u200b")
+    if (s and s[0] in ("=", "+", "-", "@", "\t", "|")) or (s_check and s_check[0] in ("=", "+", "-", "@", "|")):
         s = "'" + s
     return s
 
@@ -562,32 +687,67 @@ def export_clean_csv(state: Dict[str, Any], out_path: Path) -> None:
 
 
 def mask_analytics_for_ai(state: Dict[str, Any], an: Dict[str, Any]) -> Dict[str, Any]:
-    base = max(1.0, an["avgOpIn"])
-    return {
-        "masked": True,
-        "nMonths": an["nMonths"],
-        "source": "Rekening-Tersamar",
-        "auditIsPerfect": state["audit"]["isPerfect"],
-        "ratiosPctOfOpIn": {
+    has_inflow = an["avgOpIn"] > 0 and an["opIn"] > 0
+    if has_inflow:
+        base = an["avgOpIn"]
+        ratios: Dict[str, Optional[float]] = {
             "opInPct": 100.0,
             "opCogsPct": round(an["avgOpCogs"] / base * 100.0, 1),
             "opFixedPct": round(an["avgOpFixed"] / base * 100.0, 1),
             "opNetPct": round(an["avgOpNet"] / base * 100.0, 1),
             "debtFeePct": round(an["avgDebt"] / base * 100.0, 1),
-        },
+        }
+        top_in_share = [[f"Klien-{chr(65+i)}", round(v / an["opIn"] * 100.0, 1)] for i, (_, v) in enumerate(an["topIn"][:3])]
+    else:
+        ratios = {
+            "opInPct": 0.0,
+            "opCogsPct": None,
+            "opFixedPct": None,
+            "opNetPct": None,
+            "debtFeePct": None,
+        }
+        top_in_share = []
+
+    total_out = an["opCogs"] + an["opFixed"]
+    top_out_share = (
+        [[f"Supplier-{i+1}", round(v / total_out * 100.0, 1)] for i, (_, v) in enumerate(an["topOut"][:3])]
+        if total_out > 0 else []
+    )
+    radar_masked = [
+        {
+            "key": r["key"],
+            "level": r["level"],
+            "triggered": r["level"] != "ok",
+            **({"value_pct": r["value_pct"]} if "value_pct" in r else {}),
+            **({"count": r["count"]} if "count" in r else {}),
+        }
+        for r in an["radar"]
+    ]
+    return {
+        "masked": True,
+        "nMonths": an["nMonths"],
+        "source": "Rekening-Tersamar",
+        "auditIsPerfect": state["audit"]["isPerfect"],
+        "warning": None if has_inflow else "no_operating_inflow",
+        "ratiosPctOfOpIn": ratios,
         "runwayMonths": an["runwayMonths"],
-        "topInSharePct": [[f"Klien-{chr(65+i)}", round(v / max(1.0, an["opIn"]) * 100.0, 1)] for i, (_, v) in enumerate(an["topIn"][:3])],
-        "topOutSharePct": [[f"Supplier-{i+1}", round(v / max(1.0, an["opCogs"] + an["opFixed"]) * 100.0, 1)] for i, (_, v) in enumerate(an["topOut"][:3])],
+        "radarMasked": radar_masked,
+        "topInSharePct": top_in_share,
+        "topOutSharePct": top_out_share,
     }
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Binova Rekening Koran & Cash Parser CLI (Zero-Dependency Python Engine)")
     parser.add_argument("files", nargs="+", help="One or more CSV/TSV/TXT bank statement files")
-    parser.add_argument("--out-csv", help="Optional path to export formula-safe cleaned CSV")
+    parser.add_argument("--out-csv", help="Optional path to export formula-safe cleaned CSV (cannot be combined with --mask)")
     parser.add_argument("--mask", action="store_true", help="Output privacy-masked ratios instead of exact Rupiah figures")
     parser.add_argument("--pretty", action="store_true", help="Pretty-print JSON output")
     args = parser.parse_args(argv)
+
+    if args.mask and args.out_csv:
+        print(json.dumps({"error": "--mask cannot be combined with --out-csv to prevent writing unmasked PII/Rupiah data to disk."}), file=sys.stderr)
+        return 2
 
     parsed_list = []
     for fp in args.files:
@@ -595,6 +755,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not p.exists():
             print(json.dumps({"error": f"File not found: {fp}"}), file=sys.stderr)
             return 2
+        if p.suffix.lower() in (".pdf", ".xlsx", ".xls"):
+            print(json.dumps({"error": f"Binary {p.suffix} is not supported in zero-dependency CLI. Export to CSV/TSV or use https://binovainstitute.com/cash-parser/."}), file=sys.stderr)
+            return 3
         txt = p.read_text(encoding="utf-8-sig", errors="replace")
         parsed_list.append(parse_delimited_text(txt, p.name))
 

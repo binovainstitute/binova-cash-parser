@@ -57,3 +57,13 @@ For private boardroom cash flow clinics under NDA (Indonesian mid-market compani
 
 - **Code (`scripts/`, `tests/`):** Apache License 2.0 ([LICENSE](LICENSE))
 - **Framework, Skill & Documentation (`SKILL.md`, `references/`, `README.md`):** Creative Commons Attribution-ShareAlike 4.0 International ([LICENSE-DOCS](LICENSE-DOCS))
+
+## Binova Open-Source Ecosystem / Ekosistem Open-Source Binova
+
+- [binova-cash-parser](https://github.com/binovainstitute/binova-cash-parser): Indonesian bank statement CSV/TSV parser & cashflow reconciler ([Web Tool](https://binovainstitute.com/cash-parser/))
+- [binova-finance-calculator](https://github.com/binovainstitute/binova-finance-calculator): 6-module deterministic CFO finance calculator ([Web Tool](https://binovainstitute.com/finance-calculator/))
+- [binova-geo-radar](https://github.com/binovainstitute/binova-geo-radar): 6-factor empirical GEO/AEO & blind AI visibility engine ([Web Tool](https://binovainstitute.com/geo-radar/))
+- [financial-decision-canvas](https://github.com/binovainstitute/financial-decision-canvas): **Financial Decision Canvas** (5 Gates capital & business decision framework)
+- [financial-review-canvas](https://github.com/binovainstitute/financial-review-canvas): **Financial Review Canvas** (trailing financial statement diagnostic)
+- [business-simulator](https://github.com/binovainstitute/business-simulator): Monte Carlo & synthetic customer business simulator
+- [Binova Boardroom Pack](https://binovainstitute.com/boardroom-pack/): Complete executive framework & tool suite
