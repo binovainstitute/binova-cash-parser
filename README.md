@@ -1,17 +1,17 @@
-# Binova Rekening Koran & Cash Parser
+# Binova Cash Parser (Analis & Kalkulator Rekening Koran)
 
 **Open-Source Indonesian Bank & E-Wallet Statement Parser + Public AI Skill**
 *By [Binova Institute](https://binovainstitute.com/) (PT Inovasi Berdampak Besar)*
 
 [![License: Apache 2.0](https://img.shields.io/badge/Code_License-Apache_2.0-blue.svg)](LICENSE)
-[![License: CC BY-SA 4.0](https://img.shields.io/badge/Framework_License-CC_BY--SA_4.0-lightgrey.svg)](LICENSE-DOCS)
+[![License: CC BY-SA 4.0](https://img.shields.io/badge/Framework_License-CC_BY--SA_4.0-lightgrey.svg)](LICENSE-CONTENT)
 [![Live Web App](https://img.shields.io/badge/Live_App-binovainstitute.com%2Fcash--parser-059669.svg)](https://binovainstitute.com/cash-parser/)
 
 ---
 
 ## English Overview
 
-**Binova Rekening Koran & Cash Parser** transforms raw Indonesian bank and e-wallet statements (PDF, CSV, TSV, Excel) into audited operational cash flow summaries, 5 Cash Leak Radar signals, and 4 CFO baseline numbers ready for **Binova Finance Calculator**, **Financial Review Canvas**, and **Financial Decision Canvas**.
+**Binova Cash Parser (Analis & Kalkulator Rekening Koran)** transforms raw Indonesian bank and e-wallet statements (PDF, CSV, TSV, Excel) into audited operational cash flow summaries, 5 Cash Leak Radar signals, and 4 CFO baseline numbers ready for **Binova Finance Calculator**, **Financial Review Canvas**, and **Financial Decision Canvas**.
 
 - **100% Local & Private:** Zero server uploads, zero external telemetry, zero PII sent off-device.
 - **Zero-Dependency Python CLI:** `scripts/parse_statement.py` runs on pure Python 3 standard library (`python3 -I`) with deterministic Rp0 running-balance reconciliation.
@@ -23,7 +23,7 @@
 
 ## Ringkasan Bahasa Indonesia
 
-**Binova Rekening Koran & Cash Parser** mengubah mutasi rekening bank dan dompet digital Indonesia (PDF, CSV, TSV, Excel) menjadi laporan arus kas operasional bersih, audit saldo berjalan Rp0, 5 sinyal kebocoran kas, dan 4 angka dasar CFO secara **100% lokal di perangkat Anda**.
+**Analis & Kalkulator Rekening Koran (Binova Cash Parser)** mengubah mutasi rekening bank dan dompet digital Indonesia (PDF, CSV, TSV, Excel) menjadi laporan arus kas operasional bersih, audit saldo berjalan Rp0, 5 sinyal kebocoran kas, dan 4 angka dasar CFO secara **100% lokal di perangkat Anda**.
 
 - Gunakan langsung di browser tanpa instalasi: **[binovainstitute.com/cash-parser/](https://binovainstitute.com/cash-parser/)** (mendukung unduh **CSV**, **Excel .xlsx 3-sheet**, dan **PDF A4** langsung).
 - Pasang sebagai **Public AI Skill** (`SKILL.md`) di Gemini Skills, Claude Skills, Cursor, atau Codex agar AI selalu menghitung mutasi bank lewat skrip deterministik tanpa halusinasi angka.
@@ -56,7 +56,7 @@ For private boardroom cash flow clinics under NDA (Indonesian mid-market compani
 ## Dual License
 
 - **Code (`scripts/`, `tests/`):** Apache License 2.0 ([LICENSE](LICENSE))
-- **Framework, Skill & Documentation (`SKILL.md`, `references/`, `README.md`):** Creative Commons Attribution-ShareAlike 4.0 International ([LICENSE-DOCS](LICENSE-DOCS))
+- **Framework, Skill & Documentation (`SKILL.md`, `references/`, `README.md`):** Creative Commons Attribution-ShareAlike 4.0 International ([LICENSE-CONTENT](LICENSE-CONTENT))
 
 ## Binova Open-Source Ecosystem / Ekosistem Open-Source Binova
 
